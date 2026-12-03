@@ -1047,7 +1047,7 @@ int raxRemove(rax *rax, unsigned char *s, size_t len, void **old) {
 
     /* If this node has no children, the deletion needs to reclaim the
      * no longer used nodes. This is an iterative process that needs to
-     * walk the three upward, deleting all the nodes with just one child
+     * walk the tree upward, deleting all the nodes with just one child
      * that are not keys, until the head of the rax is reached or the first
      * node with more than one child is found. */
 
@@ -1059,29 +1059,23 @@ int raxRemove(rax *rax, unsigned char *s, size_t len, void **old) {
         raxNode *child = NULL;
         while(h != rax->head) {
             child = h;
-            debugf("Freeing child %p [%.*s] key:%d\n", (void*)child,
+            debugf("Removing child %p [%.*s] key:%d\n", (void*)child,
                 (int)child->size, (char*)child->data, child->iskey);
+            h = raxStackPop(&ts);
+            /* Keep the last child alive until it is unlinked. */
+            if (h == rax->head || h->iskey || (!h->iscompr && h->size != 1)) break;
             rax_free(child);
             rax->numnodes--;
-            h = raxStackPop(&ts);
-             /* If this node has more then one child, or actually holds
-              * a key, stop here. */
-            if (h->iskey || (!h->iscompr && h->size != 1)) break;
         }
         if (child) {
             debugf("Unlinking child %p from parent %p\n",
                 (void*)child, (void*)h);
+            raxNode *parent = raxStackPeek(&ts);
+            raxNode **parentlink = parent ? raxFindParentLink(parent,h) : &rax->head;
             raxNode *new = raxRemoveChild(h,child);
-            if (new != h) {
-                raxNode *parent = raxStackPeek(&ts);
-                raxNode **parentlink;
-                if (parent == NULL) {
-                    parentlink = &rax->head;
-                } else {
-                    parentlink = raxFindParentLink(parent,h);
-                }
-                memcpy(parentlink,&new,sizeof(new));
-            }
+            memcpy(parentlink,&new,sizeof(new));
+            rax_free(child);
+            rax->numnodes--;
 
             /* If after the removal the node has just a single child
              * and is not a key, we need to try to compress it. */

@@ -183,7 +183,7 @@ lrax_next(lua_State *L) {
         return 1;
     }
 
-    if (iter->key_len > len || memcmp(buf, iter->key, iter->key_len != 0)) {
+    if (iter->key_len > len || memcmp(buf, iter->key, iter->key_len) != 0) {
         lua_pushinteger(L, -1);
         return 1;
     }

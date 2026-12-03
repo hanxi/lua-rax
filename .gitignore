@@ -29,6 +29,7 @@
 *.dylib
 
 # Executables
+/test_tree
 *.exe
 *.out
 *.app

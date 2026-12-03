@@ -134,27 +134,18 @@ function M:insert(method, path, data)
         path_org = path,
         param = false,
     }
-    local pos = path:find(":", 1, true)
-    if pos then
-        path = path:sub(1, pos - 1)
-        opts.path_op = "<="
-        opts.path = path
-        opts.param = true
-    else
-        pos = path:find("*", 1, true)
-        if pos then
-            if pos ~= #path then
-                opts.param = true
-            end
-            path = path:sub(1, pos - 1)
-            opts.path = "<="
-        else
-            opts.path_op = "="
-        end
-        opts.path = path
+    local variable_segment = path:find("/:", 1, true)
+    local variable = variable_segment and (variable_segment + 1)
+    if path:sub(1, 1) == ":" then
+        variable = 1
+    end
+    local wildcard = path:find("*", 1, true)
+    local pos = variable
+    if wildcard and (not pos or wildcard < pos) then
+        pos = wildcard
     end
 
-    if opts.path_op == "=" then
+    if not pos then
         if not self.hash_path[path] then
             self.hash_path[path] = { opts }
         else
@@ -162,6 +153,10 @@ function M:insert(method, path, data)
         end
         return true
     end
+
+    opts.param = pos == variable or pos < #path
+    path = path:sub(1, pos - 1)
+    opts.path = path
 
     local idx = rax_core.find(self.tree, path)
     if idx ~= nil then
