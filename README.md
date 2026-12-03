@@ -69,7 +69,7 @@ CI 在 Lua 5.3、5.4 和 5.5 上运行测试，并验证 LuaRocks 安装。 [测
 
 发布包可用 `luarocks install lua-rax` 安装。在仓库根目录运行 `luarocks make rockspecs/lua-rax-0.0.2-1.rockspec` 可从当前源码安装。安装后通过 `require("rax")` 加载。
 
-维护者可在发布标签上手动运行 `Publish to LuaRocks`。工作流使用仓库 Secret `LUAROCKS_API_KEY`，先运行测试并验证源码包的安装，再上传到 LuaRocks。 [发布工作流](.github/workflows/publish.yml)
+维护者可从 `main` 手动运行 `Publish to LuaRocks` 并指定 `tag`，例如 `v0.0.2`。工作流会检出该标签，运行测试并验证源码包的安装，再用仓库 Secret `LUAROCKS_API_KEY` 上传到 LuaRocks。 [发布工作流](.github/workflows/publish.yml)
 
 ## 许可证
 

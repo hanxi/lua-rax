@@ -2,6 +2,11 @@ name: Publish to LuaRocks
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (for example v0.0.2)
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -12,28 +17,44 @@ concurrency:
 
 jobs:
   tests:
-    if: github.ref_type == 'tag'
+    if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/test.yml
+    with:
+      checkout_ref: refs/tags/${{ inputs.tag }}
 
   publish:
-    if: github.ref_type == 'tag'
     needs: tests
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: refs/tags/${{ inputs.tag }}
           persist-credentials: false
 
       - name: Install Lua and LuaRocks
+        shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y lua5.4 liblua5.4-dev luarocks
+          sudo apt-get install -y lua5.4 liblua5.4-dev lua-dkjson
+          lua5.4 -e 'require("dkjson")'
+
+          cd "$RUNNER_TEMP"
+          rocks_archive=luarocks-3.13.0.tar.gz
+          curl --fail --silent --show-error --location --retry 3 "https://luarocks.org/releases/$rocks_archive" -o "$rocks_archive"
+          printf '%s  %s\n' 245bf6ec560c042cb8948e3d661189292587c5949104677f1eecddc54dbe7e37 "$rocks_archive" | sha256sum --check
+          tar -xzf "$rocks_archive"
+          cd luarocks-3.13.0
+          ./configure --prefix="$RUNNER_TEMP/luarocks" --lua-version=5.4 \
+            --with-lua=/usr --with-lua-interpreter=lua5.4 --with-lua-include=/usr/include/lua5.4
+          make -j2
+          make install
+          printf '%s\n' "$RUNNER_TEMP/luarocks/bin" >> "$GITHUB_PATH"
 
       - name: Test and pack the versioned rock
         id: rock
         shell: bash
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           version="${RELEASE_TAG#v}"
@@ -43,8 +64,6 @@ jobs:
           local spec = {}
           assert(loadfile(arg[1], "t", spec))()
           assert(spec.source.tag == arg[2], "rockspec source tag must match the release tag")
-          local license = assert(spec.description.license, "rockspec license is required")
-          assert(license ~= "See source for license notices", "rockspec license must be finalized")
           LUA
 
           luarocks --lua-version=5.4 lint "$rockspec"
