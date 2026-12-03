@@ -1,0 +1,82 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Lua ${{ matrix.lua_version }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lua_version: '5.3.6'
+            lua_series: '5.3'
+            lua_sha256: fc5fd69bb8736323f026672b1b7235da613d7177e72558893a0bdcd320466d60
+          - lua_version: '5.4.9'
+            lua_series: '5.4'
+            lua_sha256: 2335b6c582a52654f94612bf10d2f4672805d05329aa6568b1d8cd9e5c6fb8e6
+          - lua_version: '5.5.1'
+            lua_series: '5.5'
+            lua_sha256: 1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce
+    env:
+      LUA_VERSION: ${{ matrix.lua_version }}
+      LUA_SERIES: ${{ matrix.lua_series }}
+      LUA_SHA256: ${{ matrix.lua_sha256 }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install Lua 5.3 build dependency
+        if: matrix.lua_series == '5.3'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libreadline-dev
+
+      - name: Build Lua and LuaRocks
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          lua_archive="lua-$LUA_VERSION.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 "https://www.lua.org/ftp/$lua_archive" -o "$lua_archive"
+          printf '%s  %s\n' "$LUA_SHA256" "$lua_archive" | sha256sum --check
+          tar -xzf "$lua_archive"
+          make -C "lua-$LUA_VERSION" -j2 linux MYCFLAGS=-fPIC
+          make -C "lua-$LUA_VERSION" install INSTALL_TOP="$RUNNER_TEMP/lua"
+
+          rocks_archive=luarocks-3.13.0.tar.gz
+          curl --fail --silent --show-error --location --retry 3 "https://luarocks.org/releases/$rocks_archive" -o "$rocks_archive"
+          printf '%s  %s\n' 245bf6ec560c042cb8948e3d661189292587c5949104677f1eecddc54dbe7e37 "$rocks_archive" | sha256sum --check
+          tar -xzf "$rocks_archive"
+          cd luarocks-3.13.0
+          ./configure --prefix="$RUNNER_TEMP/luarocks" --with-lua="$RUNNER_TEMP/lua" --lua-version="$LUA_SERIES"
+          make -j2
+          make install
+
+          printf '%s\n' "$RUNNER_TEMP/lua/bin" "$RUNNER_TEMP/luarocks/bin" >> "$GITHUB_PATH"
+
+      - name: Test the native and Lua APIs
+        run: make test LUA_INCLUDE_DIR="$RUNNER_TEMP/lua/include"
+
+      - name: Test the LuaRocks installation
+        shell: bash
+        run: |
+          version=$(LUA_PATH='./?.lua' LUA_CPATH='./?.so' lua -e 'io.write(require("rax").VERSION)')
+          rockspec="rockspecs/lua-rax-$version-1.rockspec"
+          rock_tree="$RUNNER_TEMP/lua-rax-rocks"
+          luarocks lint "$rockspec"
+          luarocks --tree "$rock_tree" make "$rockspec"
+
+          export LUA_PATH="$rock_tree/share/lua/$LUA_SERIES/?.lua"
+          export LUA_CPATH="$rock_tree/lib/lua/$LUA_SERIES/?.so"
+          lua -e 'assert(require("rax").VERSION == arg[1])' - "$version" </dev/null
+          lua test_core.lua
+          lua test.lua

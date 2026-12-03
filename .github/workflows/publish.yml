@@ -1,0 +1,72 @@
+name: Publish to LuaRocks
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: luarocks-publish
+  cancel-in-progress: false
+
+jobs:
+  tests:
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/test.yml
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install Lua and LuaRocks
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lua5.4 liblua5.4-dev luarocks
+
+      - name: Test and pack the versioned rock
+        id: rock
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version="${RELEASE_TAG#v}"
+          rockspec="$GITHUB_WORKSPACE/rockspecs/lua-rax-$version-1.rockspec"
+          test -f LICENSE
+          lua5.4 - "$rockspec" "$RELEASE_TAG" <<'LUA'
+          local spec = {}
+          assert(loadfile(arg[1], "t", spec))()
+          assert(spec.source.tag == arg[2], "rockspec source tag must match the release tag")
+          local license = assert(spec.description.license, "rockspec license is required")
+          assert(license ~= "See source for license notices", "rockspec license must be finalized")
+          LUA
+
+          luarocks --lua-version=5.4 lint "$rockspec"
+          make test LUA=lua5.4 LUA_INCLUDE_DIR=/usr/include/lua5.4
+
+          pack_dir="$RUNNER_TEMP/lua-rax-pack"
+          rock_tree="$RUNNER_TEMP/lua-rax-rocks"
+          mkdir -p "$pack_dir"
+          (cd "$pack_dir" && luarocks --lua-version=5.4 pack "$rockspec")
+          source_rock="$pack_dir/lua-rax-$version-1.src.rock"
+          luarocks --lua-version=5.4 --tree "$rock_tree" install "$source_rock" LUA_INCDIR=/usr/include/lua5.4
+          LUA_PATH="$rock_tree/share/lua/5.4/?.lua" LUA_CPATH="$rock_tree/lib/lua/5.4/?.so" \
+            lua5.4 -e 'assert(require("rax").VERSION == arg[1])' - "$version" </dev/null
+
+          printf 'rockspec=%s\nsource_rock=%s\n' "$rockspec" "$source_rock" >> "$GITHUB_OUTPUT"
+
+      - name: Upload to LuaRocks
+        shell: bash
+        env:
+          LUAROCKS_API_KEY: ${{ secrets.LUAROCKS_API_KEY }}
+          ROCKSPEC: ${{ steps.rock.outputs.rockspec }}
+          SOURCE_ROCK: ${{ steps.rock.outputs.source_rock }}
+        run: |
+          : "${LUAROCKS_API_KEY:?Set the LUAROCKS_API_KEY repository secret}"
+          luarocks --lua-version=5.4 upload --temp-key "$LUAROCKS_API_KEY" "$ROCKSPEC" "$SOURCE_ROCK"
