@@ -1,42 +1,38 @@
-local rax_core = require "rax.core"
+local rax_core = require("rax.core")
 
 local function gc_free(self)
     rax_core.destroy(self.tree)
-	rax_core.stop(self.tree_it)
 end
 
-local M = { VERSION = '0.0.1' }
+local M = { VERSION = "0.0.2" }
 local mt = { __index = M, __gc = gc_free }
 
-local log_info = function () end
-local log_debug = function () end
+local log_info = function() end
+local log_debug = function() end
 --local log_info = print
 --local log_debug = print
 
-local _METHOD_GET     = 2
-local _METHOD_POST    = 2 << 1
-local _METHOD_PUT     = 2 << 2
-local _METHOD_DELETE  = 2 << 3
-local _METHOD_PATCH   = 2 << 4
-local _METHOD_HEAD    = 2 << 5
+local _METHOD_GET = 2
+local _METHOD_POST = 2 << 1
+local _METHOD_PUT = 2 << 2
+local _METHOD_DELETE = 2 << 3
+local _METHOD_PATCH = 2 << 4
+local _METHOD_HEAD = 2 << 5
 local _METHOD_OPTIONS = 2 << 6
 
 local _METHODS = {
-    GET     = _METHOD_GET,
-    POST    = _METHOD_POST,
-    PUT     = _METHOD_PUT,
-    DELETE  = _METHOD_DELETE,
-    PATCH   = _METHOD_PATCH,
-    HEAD    = _METHOD_HEAD,
+    GET = _METHOD_GET,
+    POST = _METHOD_POST,
+    PUT = _METHOD_PUT,
+    DELETE = _METHOD_DELETE,
+    PATCH = _METHOD_PATCH,
+    HEAD = _METHOD_HEAD,
     OPTIONS = _METHOD_OPTIONS,
 }
 
 function M:new()
-    local tree = rax_core.new()
-    local tree_it = rax_core.newit(tree)
     local instance = {
-        tree = tree,
-        tree_it = tree_it,
+        tree = rax_core.new(),
         match_data_index = 0,
         match_data = {},
         hash_path = {},
@@ -45,12 +41,80 @@ function M:new()
     return setmetatable(instance, mt)
 end
 
+local INDEX_MIN_ROUTES = 8
+local MAX_PATTERN_CAPTURES = 32
+local EMPTY = {}
+
+local function required_literal(path)
+    local captures, previous_literal, required = 0
+    for segment in path:gmatch("[^/]+") do
+        -- An internal literal is delimited by slashes in the generated
+        -- pattern even when the legacy match starts or ends mid-segment.
+        required = previous_literal or required
+        if segment:match("^[A-Za-z0-9_]+$") then
+            previous_literal = captures > 0 and segment or nil
+        elseif segment:match("^:[A-Za-z0-9_]+$") then
+            captures = captures + 1
+            -- Leave over-limit patterns to the legacy matcher and its error handling.
+            if captures > MAX_PATTERN_CAPTURES then
+                return nil
+            end
+            previous_literal = nil
+        else
+            return nil
+        end
+    end
+    if required then
+        return required, false
+    end
+    return previous_literal, true
+end
+
+local function add_to_literal_index(index, route, position)
+    local literal, terminal
+    if route.param then
+        literal, terminal = required_literal(route.path_org)
+    end
+    local positions = index.fallback
+    if literal then
+        local by_literal = index.internal
+        if terminal then
+            local length = #literal
+            by_literal = index.terminal[length]
+            if not by_literal then
+                by_literal = {}
+                index.terminal[length] = by_literal
+            end
+        end
+        positions = by_literal[literal]
+        if not positions then
+            positions = {}
+            by_literal[literal] = positions
+        end
+    end
+    positions[#positions + 1] = position
+end
+
+local function append_route(routes, route)
+    local position = #routes + 1
+    routes[position] = route
+    if routes.literal_index then
+        add_to_literal_index(routes.literal_index, route, position)
+    elseif position == INDEX_MIN_ROUTES then
+        local index = { internal = {}, terminal = {}, fallback = {} }
+        for i, candidate in ipairs(routes) do
+            add_to_literal_index(index, candidate, i)
+        end
+        routes.literal_index = index
+    end
+end
+
 function M:insert(method, path, data)
     if type(path) ~= "string" then
         error("invalid argument path")
     end
 
-    if (not method) or (not path) or (not data) then
+    if (not method) or not path or not data then
         error("invalid argument of route")
     end
 
@@ -72,7 +136,7 @@ function M:insert(method, path, data)
     }
     local pos = path:find(":", 1, true)
     if pos then
-        path = path:sub(1, pos -1)
+        path = path:sub(1, pos - 1)
         opts.path_op = "<="
         opts.path = path
         opts.param = true
@@ -92,7 +156,7 @@ function M:insert(method, path, data)
 
     if opts.path_op == "=" then
         if not self.hash_path[path] then
-            self.hash_path[path] = {opts}
+            self.hash_path[path] = { opts }
         else
             table.insert(self.hash_path[path], opts)
         end
@@ -103,13 +167,13 @@ function M:insert(method, path, data)
     if idx ~= nil then
         local routes = self.match_data[idx]
         if routes and routes[1].path == path then
-            table.insert(routes, opts)
+            append_route(routes, opts)
             return true
         end
     end
 
     self.match_data_index = self.match_data_index + 1
-    self.match_data[self.match_data_index] = {opts}
+    self.match_data[self.match_data_index] = { opts }
     log_info("insert route path: ", path, " dataprt: ", self.match_data_index)
     return rax_core.insert(self.tree, path, self.match_data_index)
 end
@@ -119,18 +183,8 @@ function M:compile()
     return true
 end
 
-local function _match_route_opts(route, opts)
-    local method = opts.method
-    if route.method ~= 0 then
-        if (not method)
-        or (type(_METHODS[method]) ~= "number")
-        or (route.method & _METHODS[method] == 0) then
-            return false
-        end
-    end
-
-    opts.matched._method = method
-    return true
+local function allows_method(route, method_mask)
+    return route.method == 0 or route.method & method_mask ~= 0
 end
 
 function M:_fetch_pat(path)
@@ -167,7 +221,7 @@ function M:_fetch_pat(path)
         end
     end
     pat = table.concat(res, [[/]])
-    self.hash_pattern[path] = {pat, names}
+    self.hash_pattern[path] = { pat, names }
     return pat, names
 end
 
@@ -187,7 +241,7 @@ function M:_compare_param(req_path, route, opts)
         return false
     end
 
-    for i,v in ipairs(m) do
+    for i, v in ipairs(m) do
         local name = names[i]
         if name and v then
             opts.matched[name] = v
@@ -196,52 +250,105 @@ function M:_compare_param(req_path, route, opts)
     return true
 end
 
+local function match_route(self, route, path, opts)
+    if allows_method(route, opts.method_mask) then
+        opts.matched._method = opts.method
+        if self:_compare_param(path, route, opts) then
+            opts.matched._path = route.path_org
+            return route
+        end
+    end
+end
+
+local function add_matches(selection, positions)
+    if not positions or selection.seen[positions] then
+        return
+    end
+    selection.seen[positions] = true
+    if not selection.first then
+        selection.first = positions
+    else
+        local all = selection.all or table.move(selection.first, 1, #selection.first, 1, {})
+        table.move(positions, 1, #positions, #all + 1, all)
+        selection.all = all
+    end
+end
+
 function M:_match_from_routes(routes, path, opts)
-    for _, route in ipairs(routes) do
-        if _match_route_opts(route, opts) then
-            if self:_compare_param(path, route, opts) then
-                opts.matched._path = route.path_org
+    local index = routes.literal_index
+    if not index or #index.fallback == #routes then
+        for _, candidate in ipairs(routes) do
+            local route = match_route(self, candidate, path, opts)
+            if route then
                 return route
             end
         end
-    end
-
-    return nil
-end
-
-function M:match(path, method)
-    local opts = {
-        method = method,
-        matched = {},
-    }
-    local routes = self.hash_path[path]
-    if routes then
-        for _, route in ipairs(routes) do
-            if _match_route_opts(route, opts) then
-                opts.matched._path = path
-                return route.data, opts.matched
-            end
-        end
-    end
-
-    local ret = rax_core.search(self.tree_it, path)
-    if not ret then
         return
     end
 
-    while true do
-        local idx = rax_core.prev(self.tree_it, path)
-        if idx <= 0 then
-            break
-        end
-
-        routes = self.match_data[idx]
-        if routes then
-            local route = self:_match_from_routes(routes, path, opts)
-            if route then
-                return route.data, opts.matched
+    local selection = { seen = {} }
+    for segment in string.gmatch(path, "[^/]+") do
+        add_matches(selection, index.internal[segment])
+        -- A legacy pattern may match only the beginning of the final segment.
+        for length, by_literal in pairs(index.terminal) do
+            if #segment >= length then
+                add_matches(selection, by_literal[segment:sub(1, length)])
             end
         end
+    end
+    if selection.all then
+        table.sort(selection.all)
+    end
+    local matches = selection.all or selection.first or EMPTY
+
+    -- Merge indexed and fallback candidates in registration order.
+    local fallback = index.fallback
+    local i, j = 1, 1
+    while matches[i] or fallback[j] do
+        local position
+        if not fallback[j] or (matches[i] and matches[i] < fallback[j]) then
+            position = matches[i]
+            i = i + 1
+        else
+            position = fallback[j]
+            j = j + 1
+        end
+        local route = match_route(self, routes[position], path, opts)
+        if route then
+            return route
+        end
+    end
+end
+
+function M:match(path, method)
+    local method_mask = _METHODS[method] or 0
+    local routes = self.hash_path[path]
+    if routes then
+        for _, route in ipairs(routes) do
+            if allows_method(route, method_mask) then
+                return route.data, { _path = path, _method = method }
+            end
+        end
+    end
+
+    local prefixes = rax_core.prefixes(self.tree, path)
+    if not prefixes then
+        return
+    end
+    local opts = { method = method, method_mask = method_mask, matched = {} }
+    local route
+    if type(prefixes) == "number" then
+        route = self:_match_from_routes(self.match_data[prefixes], path, opts)
+    else
+        for i = #prefixes, 1, -1 do
+            route = self:_match_from_routes(self.match_data[prefixes[i]], path, opts)
+            if route then
+                break
+            end
+        end
+    end
+    if route then
+        return route.data, opts.matched
     end
 end
 

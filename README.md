@@ -57,6 +57,10 @@
 
 更多使用方法参考 `test.lua` 。
 
+## 压测
+
+路由构建、匹配和内存的对比结果及复跑命令见[压测说明](benchmarks/README.md)。
+
 ## 参考
 
 - [lua-rax][lua-rax]

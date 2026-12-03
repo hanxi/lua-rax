@@ -66,6 +66,51 @@ lrax_find(lua_State *L) {
     return 1;
 }
 
+struct prefix_results {
+    lua_State *L;
+    int count;
+};
+
+static void
+save_prefix(void *data, void *context) {
+    struct prefix_results *results = context;
+    luaL_checkstack(results->L, 1, "too many matching route prefixes");
+    lua_pushinteger(results->L, (intptr_t)data);
+    ++results->count;
+}
+
+static int
+lrax_prefixes(lua_State *L) {
+    rax *tree = lua_touserdata(L, 1);
+    size_t len;
+    const char *path = lua_tolstring(L, 2, &len);
+    if (tree == NULL || path == NULL) {
+        return 0;
+    }
+    int has_output = lua_gettop(L) >= 3;
+    if (has_output) luaL_checktype(L, 3, LUA_TTABLE);
+
+    /* Collect IDs on the stack so each lookup has independent results. */
+    struct prefix_results results = { L, 0 };
+    raxVisitPrefixes(tree, (unsigned char *)path, len, save_prefix, &results);
+    if (has_output) {
+        for (int i = results.count; i > 0; --i) lua_rawseti(L, 3, i);
+        lua_pushinteger(L, results.count);
+        return 1;
+    }
+
+    /* The common miss or single-prefix result needs no table allocation. */
+    if (results.count <= 1) return results.count;
+    int first = lua_gettop(L) - results.count + 1;
+    luaL_checkstack(L, 2, NULL);
+    lua_createtable(L, results.count, 0);
+    for (int i = 0; i < results.count; ++i) {
+        lua_pushvalue(L, first + i);
+        lua_rawseti(L, -2, i + 1);
+    }
+    return 1;
+}
+
 static int
 lrax_search(lua_State *L) {
     raxIterator *iter = (raxIterator *)lua_touserdata(L, 1);
@@ -194,6 +239,7 @@ luaopen_rax_core(lua_State *L) {
         { "destroy", lrax_destroy },
         { "insert", lrax_insert },
         { "find", lrax_find },
+        { "prefixes", lrax_prefixes },
         { "search", lrax_search },
         { "prev", lrax_prev },
         { "next", lrax_next },
