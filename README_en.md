@@ -88,7 +88,7 @@ make test LUA=lua5.4 LUA_INCLUDE_DIR=/usr/include/lua5.4
 ```
 
 - CI runs the tests on Lua 5.3, 5.4, and 5.5 and verifies installation with LuaRocks. [Test workflow](.github/workflows/test.yml)
-- The benchmarks compare route construction time, matching time, and memory usage. They include the commands to reproduce the results. [Benchmark results](benchmarks/README.md)
+- The Lua 5.5 benchmarks compare route construction time, matching time, and memory usage. [Results and reproduction commands](benchmarks/README.md)
 - Maintainers can run `Publish to LuaRocks` manually from `main` with a release tag such as `v0.0.2`. The workflow tests the tagged code and verifies the source rock before publishing with the repository secret `LUAROCKS_API_KEY`. [Publish workflow](.github/workflows/publish.yml)
 
 ## License

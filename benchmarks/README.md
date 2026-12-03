@@ -4,22 +4,24 @@
 
 ## 最新结果
 
-2026-12-03，Linux x86-64，Intel Core i5-8260U，Lua 5.4.8。固定在一个逻辑 CPU 上，共注册 50,000 条路由。耗时取 5 轮中位数，RSS 在独立进程中测量。
+2026-12-03，Linux x86-64，Intel Core i5-8260U，GCC 12.2.0，官方 Lua 5.5.1，lua-rax 提交 `8439db8`。固定在逻辑 CPU 2，共注册 50,000 条路由。构建和匹配耗时取 5 轮中位数，每个匹配样本至少运行 0.15 秒 CPU 时间。RSS 在独立进程中测量。
 
 | 场景 | lua-rax | radix-router |
 | --- | ---: | ---: |
-| 构建 | 162.39 ms | 798.38 ms |
-| 构建后 RSS | 43.43 MiB | 71.85 MiB |
-| 静态命中 | 0.47 µs | 0.64 µs |
-| 固定静态 URL 命中 | 0.53 µs | 0.60 µs |
-| 单参数命中 | 3.83 µs | 9.79 µs |
-| 双参数命中 | 4.11 µs | 13.79 µs |
-| 通配命中 | 3.51 µs | 7.87 µs |
-| 共前缀命中 | 7.35 µs | 12.70 µs |
-| 共前缀未命中 | 3.30 µs | 6.88 µs |
-| 字典序靠前的路径未命中 | 0.20 µs | 0.79 µs |
-| 字典序靠后的路径未命中 | 0.19 µs | 0.85 µs |
-| HTTP 方法未命中 | 0.41 µs | 1.20 µs |
+| 构建 | 151.20 ms | 666.54 ms |
+| 构建后 RSS | 44.02 MiB | 74.02 MiB |
+| 轮换静态路径命中 | 0.48 µs | 0.66 µs |
+| 固定静态 URL 命中 | 0.45 µs | 0.61 µs |
+| 单参数命中 | 3.59 µs | 12.04 µs |
+| 双参数命中 | 3.72 µs | 18.07 µs |
+| 通配命中 | 3.45 µs | 10.86 µs |
+| 共前缀命中 | 6.83 µs | 16.20 µs |
+| 共前缀未命中 | 3.37 µs | 7.69 µs |
+| 字典序靠前的路径未命中 | 0.21 µs | 1.02 µs |
+| 字典序靠后的路径未命中 | 0.21 µs | 1.00 µs |
+| HTTP 方法未命中 | 0.40 µs | 1.33 µs |
+
+轮换静态路径的命中耗时在两次运行中波动较大，两者的先后顺序发生了变化。表格记录按下方命令完成的复跑结果。
 
 ## 测量口径
 
@@ -29,11 +31,15 @@
 
 ## 复跑
 
-从 `lua-rax` 仓库根目录运行。需要 Lua 5.4、匹配的 C 头文件和 Linux 工具链。`LUA_INCLUDE_DIR` 可指定头文件目录，`ROUTER_CPU` 可指定允许使用的逻辑 CPU。
+从 `lua-rax` 仓库根目录运行。需要 Lua 5.5、同版本的 C 头文件，以及 Linux 上的 C 编译器、Make、Git 和 `taskset`。`LUA` 和 `LUA_INCLUDE_DIR` 分别指定解释器和头文件目录。从 Lua 源码构建时，可分别指向 `lua-5.5.1/src/lua` 和 `lua-5.5.1/src` 的绝对路径。`ROUTER_CPU` 默认为逻辑 CPU 2，可改为当前进程允许使用的 CPU。
 
 ```sh
 (
     set -eu
+    lua_bin=${LUA:-lua5.5}
+    lua_include_dir=${LUA_INCLUDE_DIR:-/usr/include/lua5.5}
+    "$lua_bin" -E -e 'assert(_VERSION == "Lua 5.5", _VERSION)'
+
     mkdir -p tmp
     work=$(mktemp -d "$PWD/tmp/agent-XXXXXX")
     trap 'rm -rf -- "$work"' EXIT
@@ -44,7 +50,7 @@
 
     mkdir -p "$work/lua-rax"
     cp Makefile *.c *.h rax.lua "$work/lua-rax/"
-    make -C "$work/lua-rax" LUA_INCLUDE_DIR="${LUA_INCLUDE_DIR:-/usr/local/include}"
+    make -C "$work/lua-rax" LUA_INCLUDE_DIR="$lua_include_dir"
 
     git init -q "$work/skynet_fly"
     git -C "$work/skynet_fly" remote add origin https://github.com/huahua132/skynet_fly.git
@@ -52,9 +58,10 @@
     git -C "$work/skynet_fly" sparse-checkout set lualib/radix-router
     git -C "$work/skynet_fly" checkout --detach FETCH_HEAD
 
-    taskset -c "${ROUTER_CPU:-2}" lua benchmarks/router.lua "$work/lua-rax" "$work/skynet_fly" 10000 0.15 5
+    unset ROUTER_RSS
+    taskset -c "${ROUTER_CPU:-2}" "$lua_bin" -E benchmarks/router.lua "$work/lua-rax" "$work/skynet_fly" 10000 0.15 5
     for backend in lua-rax radix-router; do
-        ROUTER_RSS="$backend" taskset -c "${ROUTER_CPU:-2}" lua benchmarks/router.lua \
+        ROUTER_RSS="$backend" taskset -c "${ROUTER_CPU:-2}" "$lua_bin" -E benchmarks/router.lua \
             "$work/lua-rax" "$work/skynet_fly" 10000 0.15 5
     done
 )

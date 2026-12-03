@@ -88,7 +88,7 @@ make test LUA=lua5.4 LUA_INCLUDE_DIR=/usr/include/lua5.4
 ```
 
 - CI 在 Lua 5.3、5.4 和 5.5 上运行测试，并验证 LuaRocks 安装。[测试工作流](.github/workflows/test.yml)
-- 路由构建、匹配耗时和内存均有对比结果和复跑命令。[压测说明](benchmarks/README.md)
+- 压测使用 Lua 5.5 对比路由构建耗时、匹配耗时和内存占用。[压测结果与复跑命令](benchmarks/README.md)
 - 维护者可在 `main` 上手动运行 `Publish to LuaRocks`，指定发布标签（如 `v0.0.2`）。工作流测试标签对应的代码并验证源码包，再使用仓库 Secret `LUAROCKS_API_KEY` 发布。[发布工作流](.github/workflows/publish.yml)
 
 ## 许可证
